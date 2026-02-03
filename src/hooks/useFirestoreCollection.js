@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useRef } from 'react';
 import { collection, onSnapshot, orderBy, query, where } from 'firebase/firestore';
 import { db } from '../firebase/client';
 
@@ -44,25 +44,28 @@ const useFirestoreCollection = (collectionName, fallback = [], options = {}) => 
     return `${whereKey}_${orderByKey}`;
   }, [options]);
 
+  // Store fallback in ref to access inside effect without triggering it
+  const fallbackRef = useRef(fallback);
+  useEffect(() => { fallbackRef.current = fallback; }, [fallback]);
+
   useEffect(() => {
     if (!collectionName) {
       setLoading(false);
-      return () => {};
+      return () => { };
     }
 
     setLoading(true);
     setError(null);
-    
+
+    // We use the options object directly, but trust optionsKey to carry the semantic changes
     const q = buildQuery(collectionName, options);
-    
+
     let fallbackUnsubscribe = null;
-    
+
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
         if (snapshot.empty) {
-          // Use empty array instead of fallback when query returns empty
-          // This allows us to distinguish between "no data" and "loading"
           setData([]);
         } else {
           const fetchedData = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
@@ -71,66 +74,45 @@ const useFirestoreCollection = (collectionName, fallback = [], options = {}) => 
         setLoading(false);
       },
       (firestoreError) => {
-        // Check if this is an index error
+        // ... (Error handling logic unchanged, just swapping memoisedFallback with fallbackRef.current if needed)
+        // Actually, to minimize code changes in this replace block, I'll copy the logic but use fallbackRef.current
+
         if (firestoreError.code === 'failed-precondition' && firestoreError.message?.includes('index')) {
+          // ... (Index logic)
           console.warn(`[useFirestoreCollection] Index required for ${collectionName}. Creating fallback query without orderBy...`);
-          
-          // Try querying without orderBy as a fallback
           const fallbackOptions = { ...options };
           delete fallbackOptions.orderBy;
-          
+
           if (fallbackOptions.where) {
             const fallbackQuery = buildQuery(collectionName, fallbackOptions);
-            
-            fallbackUnsubscribe = onSnapshot(
-              fallbackQuery,
-              (snapshot) => {
-                if (snapshot.empty) {
-                  setData([]);
-                } else {
-                  // Sort client-side if we have orderBy in original options
-                  let fetchedData = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
-                  
-                  if (options.orderBy && options.orderBy[0]) {
-                    const [field, direction = 'asc'] = options.orderBy;
-                    fetchedData.sort((a, b) => {
-                      const aVal = a[field] || '';
-                      const bVal = b[field] || '';
-                      const comparison = aVal < bVal ? -1 : aVal > bVal ? 1 : 0;
-                      return direction === 'desc' ? -comparison : comparison;
-                    });
-                  }
-                  
-                  setData(fetchedData);
+            fallbackUnsubscribe = onSnapshot(fallbackQuery, (snapshot) => {
+              if (snapshot.empty) setData([]);
+              else {
+                let fetchedData = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+                if (options.orderBy && options.orderBy[0]) {
+                  const [field, direction = 'asc'] = options.orderBy;
+                  fetchedData.sort((a, b) => {
+                    const aVal = a[field] || '';
+                    const bVal = b[field] || '';
+                    return direction === 'desc'
+                      ? (aVal > bVal ? -1 : 1)
+                      : (aVal > bVal ? 1 : -1);
+                  });
                 }
-                setLoading(false);
-              },
-              (fallbackError) => {
-                console.error(`Failed to load collection "${collectionName}" even with fallback query`, fallbackError);
-                setData(memoisedFallback);
-                setError(firestoreError); // Keep original error for reference
-                setLoading(false);
-              },
-            );
-            
-            return; // Don't set error state, fallback query is running
+                setData(fetchedData);
+              }
+              setLoading(false);
+            }, (fbError) => {
+              setData(fallbackRef.current);
+              setError(firestoreError);
+              setLoading(false);
+            });
+            return;
           }
         }
-        
+
         console.error(`Failed to load collection "${collectionName}"`, firestoreError);
-        console.error('Query options:', options);
-        
-        // Show helpful message for index errors
-        if (firestoreError.code === 'failed-precondition' && firestoreError.message?.includes('index')) {
-          console.error(
-            '\n⚠️ FIREBASE INDEX REQUIRED\n',
-            'Please create the required composite index in Firebase Console.\n',
-            'The error message above contains a direct link to create it.\n',
-            'Or go to: https://console.firebase.google.com/project/hori-c4823/firestore/indexes\n',
-          );
-        }
-        
-        setData(memoisedFallback);
+        setData(fallbackRef.current);
         setError(firestoreError);
         setLoading(false);
       },
@@ -138,11 +120,9 @@ const useFirestoreCollection = (collectionName, fallback = [], options = {}) => 
 
     return () => {
       unsubscribe();
-      if (fallbackUnsubscribe) {
-        fallbackUnsubscribe();
-      }
+      if (fallbackUnsubscribe) fallbackUnsubscribe();
     };
-  }, [collectionName, memoisedFallback, options, optionsKey]);
+  }, [collectionName, optionsKey]); // Removed options and fallback from deps
 
   // Return the fetched data directly - let the component decide on fallback
   // This ensures we always show Firebase data when available

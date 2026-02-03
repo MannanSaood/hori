@@ -6,6 +6,8 @@ import Dashboard from './pages/Dashboard';
 import Products from './pages/Products';
 import Inventory from './pages/Inventory';
 import Orders from './pages/Orders';
+import Employees from './pages/Employees';
+import Reports from './pages/Reports';
 import Login from './pages/Login';
 
 const AdminApp = () => {
@@ -20,6 +22,8 @@ const AdminApp = () => {
             <Route path="products" element={<Products />} />
             <Route path="inventory" element={<Inventory />} />
             <Route path="orders" element={<Orders />} />
+            <Route path="employees" element={<Employees />} />
+            <Route path="reports" element={<Reports />} />
           </Route>
         </Route>
         <Route path="*" element={<Navigate to="login" replace />} />

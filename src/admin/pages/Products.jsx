@@ -17,15 +17,46 @@ const emptyForm = {
 };
 
 const Products = () => {
-  const { data: products = fallbackProducts } = useFirestoreCollection('products', fallbackProducts, {
-    orderBy: ['name', 'asc'],
-  });
-  const { data: categories = fallbackCategories } = useFirestoreCollection('categories', fallbackCategories, {
-    orderBy: ['name', 'asc'],
-  });
-  const { data: brands = fallbackBrands } = useFirestoreCollection('brands', fallbackBrands, {
-    orderBy: ['name', 'asc'],
-  });
+  const { data: dbProducts = [], loading, error } = useFirestoreCollection('products', []);
+  const { data: dbCategories = [] } = useFirestoreCollection('categories', []);
+  const { data: dbBrands = [] } = useFirestoreCollection('brands', []);
+
+  // Hybrid Merging: Combine DB data with Fallback data
+  // This ensures the user sees the full catalog (from code) + any overrides/edits (from DB)
+  const products = useMemo(() => {
+    const dbMap = new Map(dbProducts.map((p) => [p.id, p]));
+    // Start with all DB products
+    const merged = [...dbProducts];
+
+    // Add fallback products that aren't in DB yet
+    fallbackProducts.forEach((fp) => {
+      // Check both ID and Name-slug to avoid duplicates if ID scheme differs
+      const slug = fp.name.toLowerCase().replace(/\s+/g, '-');
+      if (!dbMap.has(fp.id) && !dbMap.has(slug)) {
+        merged.push({ ...fp, _isFallback: true }); // Mark as fallback for UI hints if needed
+      }
+    });
+
+    return merged.filter(p => p && p.name).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  }, [dbProducts]);
+
+  const categories = useMemo(() => {
+    const dbMap = new Map(dbCategories.map(c => [c.id, c]));
+    const merged = [...dbCategories];
+    fallbackCategories.forEach(fc => {
+      if (!dbMap.has(fc.id)) merged.push(fc);
+    });
+    return merged.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  }, [dbCategories]);
+
+  const brands = useMemo(() => {
+    const dbMap = new Map(dbBrands.map(b => [b.id, b]));
+    const merged = [...dbBrands];
+    fallbackBrands.forEach(fb => {
+      if (!dbMap.has(fb.id)) merged.push(fb);
+    });
+    return merged.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  }, [dbBrands]);
 
   const [form, setForm] = useState(emptyForm);
   const [isSaving, setIsSaving] = useState(false);
@@ -72,7 +103,7 @@ const Products = () => {
       const galleryUrls = form.gallery
         ? form.gallery.split(',').map((url) => url.trim()).filter((url) => url.length > 0)
         : [];
-      
+
       const payload = {
         name: form.name.trim(),
         categoryId: form.categoryId,
@@ -359,4 +390,3 @@ const Products = () => {
 };
 
 export default Products;
-
